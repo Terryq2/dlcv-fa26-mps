@@ -1,5 +1,6 @@
 import torch
 import torch.nn as nn
+from pprint import pprint
 
 
 class FlowMatching(nn.Module):
@@ -52,7 +53,21 @@ class FlowMatching(nn.Module):
                  interpolated points x_t of the same shape as z
         """
         # TODO(student): Complete this function
-        raise NotImplementedError
+        N = z.shape[0]
+        D = z.shape[1]
+
+        result = (N,) + (1,) * (z.dim()-1)
+        
+        noise = torch.randn(z.shape) # Shape (N, D)
+        times = self.sample_times(N).reshape(result) # Shape (N,1)
+
+
+        print("Shape of z", z.shape)
+        print("Shape of times", times.shape)
+
+        interpolated = (1 - times)*noise+ times*z 
+        
+        return noise, times, interpolated
 
     def get_loss(self, z, *cond):
         """
@@ -61,10 +76,20 @@ class FlowMatching(nn.Module):
         The loss should be averaged over the batch dimension and the data dimensions.
         :param z: batch of data of shape (N, ...)
         :param cond: extra arguments for `get_velocity` (none in Q1)
-        :return: conditional flow matching loss, a scalar tensor
+        :return:con ditional flow matching loss, a scalar tensor
         """
-        # TODO(student): Complete this function
-        raise NotImplementedError
+        noise, times, interpolated = self.interpolate(z)
+
+        #This is the ground truth target
+        target = z - noise
+
+        # Prediction by us is this
+        predicted = self.get_velocity(interpolated, times, *cond)
+
+        # Mean squared error is this
+        loss = torch.mean((predicted - target) ** 2)
+
+        return loss
 
     def sample(self, x, *cond, n_steps=100):
         """
@@ -79,10 +104,14 @@ class FlowMatching(nn.Module):
         self.eval()
         ts = torch.linspace(0, 1, n_steps + 1).tolist()
 
+        delta_t = 1 / n_steps
+
         traj = [x]
         with torch.no_grad():  # not a @torch.no_grad() decorator: Jupyter's autoreload cannot update decorated methods
-            # TODO(student): Complete this function
-            pass
+            for time in ts[:-1]:
+                current_velocity = self.get_velocity(x, time, *cond)
+                x = x + current_velocity * delta_t
+                traj.append(x)
         traj = torch.stack(traj, dim=0)
         return traj
 
