@@ -33,8 +33,36 @@ class TimeEmbedding(nn.Module):
         :param t: times of shape (B,)
         :return: features of shape (B, dim), in float32
         """
-        # TODO(student): Complete this function
-        raise NotImplementedError
+        B = t.shape[0]
+        H = self.dim // 2
+
+        power = (- torch.arange(H)) / H
+
+
+        # print("Power datatype", power.dtype)
+
+        # print("Shape of power", power.shape)
+
+        f_i = (10000 ** power).reshape(1, power.shape[0])
+
+        # print("Shape of f_i", f_i.shape)
+
+        times = t.float().reshape(B, 1)
+
+
+        # print(times.dtype)
+
+
+        sin = torch.sin(1000 * (times * f_i))
+
+        cos = torch.cos(1000 * (times * f_i))
+
+        result = torch.concat([sin, cos], dim=1)
+
+        # print("Data type of result", result.dtype)
+
+        return result
+
 
     def forward(self, t):
         return self.mlp(self.sinusoidal(t))
@@ -66,8 +94,16 @@ class ResBlock(nn.Module):
         :param emb: embeddings of shape (B, emb_dim)
         :return: features of shape (B, out_ch, H, W)
         """
-        # TODO(student): Complete this function
-        raise NotImplementedError
+        side = self.emb_proj(torch.nn.functional.silu(emb))
+        
+        print(emb.shape)
+        x1 = self.norm1(x)
+        torch.nn.functional.silu(x1)
+        x2 = self.conv1(x1)
+
+        x2 = self.norm2(x2)
+
+
 
 
 class AttentionBlock(nn.Module):
@@ -131,8 +167,8 @@ class FlowUNet(nn.Module):
         :param labels: class labels of shape (B,), with values in {0, ..., num_classes} (num_classes is the null label)
         :return: embeddings of shape (B, emb_dim)
         """
-        # TODO(student): Complete this function
-        raise NotImplementedError
+        B = t.shape[0]
+        self.time_emb.forward(t) + self.class_emb[labels]
 
     def forward(self, x, t, labels):
         """
