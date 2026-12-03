@@ -52,15 +52,11 @@ class TimeEmbedding(nn.Module):
 
         # print(times.dtype)
 
-
         sin = torch.sin(1000 * (times * f_i))
-
         cos = torch.cos(1000 * (times * f_i))
 
         result = torch.concat([sin, cos], dim=1)
-
         # print("Data type of result", result.dtype)
-
         return result
 
 
@@ -94,14 +90,38 @@ class ResBlock(nn.Module):
         :param emb: embeddings of shape (B, emb_dim)
         :return: features of shape (B, out_ch, H, W)
         """
-        side = self.emb_proj(torch.nn.functional.silu(emb))
+        # Chunk 
+        scale, shift = torch.chunk(self.emb_proj(torch.nn.functional.silu(emb)), chunks=2, dim=1)
+
+        emb_dim = scale.shape[0]
+        out_ch = scale.shape[1]
+
+        scale = scale.reshape(emb_dim, out_ch, 1, 1)
+        shift = shift.reshape(emb_dim, out_ch, 1, 1)
+
+        # print("Shape of scale", scale.shape)
+        # print("Shape of shift", shift.shape)
         
-        print(emb.shape)
         x1 = self.norm1(x)
-        torch.nn.functional.silu(x1)
+        x1 = torch.nn.functional.silu(x1)
         x2 = self.conv1(x1)
 
+    
         x2 = self.norm2(x2)
+
+        # print("Shape of x2", x2.shape)
+        
+        h = x2 * (1+ scale) + shift
+
+
+        # print("Shape of h", h.shape)
+
+        h = torch.nn.functional.silu(h)
+        result = self.conv2(h)
+
+        # print("Shape of result", result.shape)
+
+        return result + self.skip(x)
 
 
 
@@ -167,8 +187,8 @@ class FlowUNet(nn.Module):
         :param labels: class labels of shape (B,), with values in {0, ..., num_classes} (num_classes is the null label)
         :return: embeddings of shape (B, emb_dim)
         """
-        B = t.shape[0]
-        self.time_emb.forward(t) + self.class_emb[labels]
+        # B = t.shape[0]
+        return self.time_emb.forward(t) + self.class_emb(labels)
 
     def forward(self, x, t, labels):
         """
@@ -193,8 +213,35 @@ class FlowUNet(nn.Module):
         B = x.shape[0]
         t = torch.as_tensor(t, dtype=torch.float32, device=x.device).reshape(-1).expand(B)
         labels = torch.as_tensor(labels, dtype=torch.long, device=x.device).reshape(-1).expand(B)
-        # TODO(student): Complete this function
-        raise NotImplementedError
+
+        embedding = self.embed(t, labels)
+        skips = []
+        # Encoder
+        x = self.conv_in(x)
+        for idx, (block1, block2) in enumerate(self.down):
+            if idx > 0:
+                x = self.downsample[idx - 1](x)
+
+            x = block1(x, embedding)
+            x = block2(x, embedding)
+            skips.append(x)
+
+        # Mid
+        x = self.mid[0](x, embedding)
+        x = self.mid[1](x)
+        x = self.mid[2](x, embedding)
+
+        #Up
+        for idx, (block1, block2) in enumerate(self.up):
+            if idx > 0:
+                x = F.interpolate(x, scale_factor=2, mode="nearest")
+
+            skip = skips.pop()
+            x = torch.cat([x, skip], dim=1)
+            x = block1(x, embedding)
+            x = block2(x, embedding)
+            
+        return self.conv_out(torch.nn.functional.silu(self.norm_out(x)))
 
 
 ####################
@@ -233,7 +280,14 @@ class ImageFlowMatching(FlowMatching):
         :param labels: class labels of shape (B,)
         :return: conditional flow matching loss, a scalar tensor
         """
-        # TODO(student): Complete this function
+        null = self.velocity_net.null_label
+        # print("Shape of labels", labels.shape)
+        # print("Datatype of labels", labels.dtype)
+
+        mask = torch.rand(labels.shape) < self.p_uncond
+
+        labels = torch.where(mask, null, labels)
+
         return super().get_loss(z, labels)  # provided: Jupyter's autoreload only picks up super() if the stub has it
 
     def get_velocity(self, x, t, labels, scale=1.0):
@@ -247,9 +301,14 @@ class ImageFlowMatching(FlowMatching):
         :param scale: guidance scale w
         :return: velocity of shape (B, C, H, W)
         """
-        # TODO(student): Complete this function
-        raise NotImplementedError
+        v_conditional = self.velocity_net(x, t, labels)
 
+        if scale == 1.0:
+            return v_conditional #Because the unconditional term just cancels out.
+
+        v_uncond = self.velocity_net(x, t, self.velocity_net.null_label)
+        return v_uncond + scale * (v_conditional - v_uncond)
+        
 
 ####################
 # Q2.5             #
@@ -264,5 +323,6 @@ def update_ema(ema_model, model, decay):
     :param decay: EMA decay, close to 1 (e.g. 0.999)
     """
     with torch.no_grad():  # not a @torch.no_grad() decorator: Jupyter's autoreload cannot update decorated functions
-        # TODO(student): Complete this function
-        raise NotImplementedError
+        for ema_param, model_param in zip(ema_model.parameters(), model.parameters()):
+            ema_param.copy_(torch.lerp(model_param, ema_param, decay))
+    

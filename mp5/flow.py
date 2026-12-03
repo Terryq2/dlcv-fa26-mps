@@ -62,8 +62,8 @@ class FlowMatching(nn.Module):
         times = self.sample_times(N).reshape(result) # Shape (N,1)
 
 
-        print("Shape of z", z.shape)
-        print("Shape of times", times.shape)
+        # print("Shape of z", z.shape)
+        # print("Shape of times", times.shape)
 
         interpolated = (1 - times)*noise+ times*z 
         
